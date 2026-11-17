@@ -6,7 +6,8 @@ REPEAT
     RESTORE :CLS:CURSOR 16,9:PRINT "** MIDWAY CAMPAIGN **":CURSOR 9,13:PRINT
     CURSOR 9,15:PRINT "Ported to Neo6502 retro computer"
     CURSOR LPAD,17:CALL print_command_help()
-    CURSOR 16,24:PRINT "PRESS A KEY TO BEGIN";   'Add random delay
+    'Add random delay
+    CURSOR 16,24:PRINT "PRESS A KEY TO BEGIN";
     REPEAT:UNTIL INKEY$()<>""
     CLS
     CALL init_data()
@@ -43,18 +44,30 @@ endproc
 '=============================================================================
 proc init_data()
     IF DATA_INITIALIZED=0
-        DIM GROUP_DATA(5,7) ' Group positions, detection, course, speed and defenses
-        DIM CARRIER_BASE_DATA(8,9) ' Aircraft, group assignment and damage for ships and Midway
-        DIM STRIKE_DATA(9,9) ' Aircraft, target, timing and origin of each strike
-        DIM AIRCRAFT_COMBAT_FACTOR(5) ' Aircraft combat weighting
-        DIM GROUP_ATTACK_CHOICE_OPEN(5) ' Per-group attack-selection flag
-        DIM GROUP_MAP_X(5) ' Map column
-        DIM GROUP_MAP_Y(5) ' Map row
-        DIM GROUP_MARKER_ACTIVE(5) ' Group marker flag, including offscreen markers
-        DIM CONTACT_GROUP_INDEX(3) ' Maps a contact number to a group index
-        DIM GROUP_NAMES$(5) ' Group names
-        DIM SHIP_NAMES$(8) ' Ship names
-        DIM AIRCRAFT_TYPES$(5) ' Aircraft type names
+        ' Group positions, detection, course, speed and defenses
+        DIM GROUP_DATA(5,7)
+        ' Aircraft, group assignment and damage for ships and Midway
+        DIM CARRIER_BASE_DATA(8,9)
+        ' Aircraft, target, timing and origin of each strike
+        DIM STRIKE_DATA(9,9)
+        ' Aircraft combat weighting
+        DIM AIRCRAFT_COMBAT_FACTOR(5)
+        ' Per-group attack-selection flag
+        DIM GROUP_ATTACK_CHOICE_OPEN(5)
+        ' Map column
+        DIM GROUP_MAP_X(5)
+        ' Map row
+        DIM GROUP_MAP_Y(5)
+        ' Group marker flag, including offscreen markers
+        DIM GROUP_MARKER_ACTIVE(5)
+        ' Maps a contact number to a group index
+        DIM CONTACT_GROUP_INDEX(3)
+        ' Group names
+        DIM GROUP_NAMES$(5)
+        ' Ship names
+        DIM SHIP_NAMES$(8)
+        ' Aircraft type names
+        DIM AIRCRAFT_TYPES$(5)
         GROUP_NAMES$(0)="CARRIER GROUP":SHIP_NAMES$(0)="AKAGI":SHIP_NAMES$(1)="KAGA":AIRCRAFT_TYPES$(0)="F4F's"
         GROUP_NAMES$(1)="TRANSPORT GROUP":SHIP_NAMES$(2)="SORYU":SHIP_NAMES$(3)="HIRYU":AIRCRAFT_TYPES$(1)="ZEKES"
         GROUP_NAMES$(2)="CRUISER GROUP":SHIP_NAMES$(4)="ENTERPRISE":SHIP_NAMES$(5)="HORNET":AIRCRAFT_TYPES$(2)="SBD's"
@@ -931,28 +944,45 @@ endproc
 ' Clear the notification region on the screen
 '=============================================================================
 proc init_clearcode()
-    CLEARCODE=ALLOC(37):P=CLEARCODE:O=1 ' RESERVE AND ASSEMBLE CODE WITHOUT LISTING
-    JSR $FFF4 ' WAIT FOR THE PREVIOUS API REQUEST
-    LDA #9 ' LEFT COLUMN
-    STA $FF04 ' PARAMETER 0: LEFT
-    LDA #22 ' TOP ROW
-    STA $FF05 ' PARAMETER 1: TOP
-    LDA #52 ' RIGHT COLUMN
-    STA $FF06 ' PARAMETER 2: RIGHT
-    LDA #29 ' BOTTOM ROW
-    STA $FF07 ' PARAMETER 3: BOTTOM
-    LDA #14 ' CLEAR REGION FUNCTION
-    STA $FF01 ' SELECT FUNCTION
-    LDA #2 ' CONSOLE API GROUP
-    STA $FF00 ' SEND REQUEST
-    JSR $FFF4 ' WAIT FOR THE CLEAR TO FINISH
-    RTS ' RETURN FROM MACHINE CODE
+    ' RESERVE AND ASSEMBLE CODE WITHOUT LISTING
+    CLEARCODE=ALLOC(37):P=CLEARCODE:O=1
+    ' WAIT FOR THE PREVIOUS API REQUEST
+    JSR $FFF4
+    ' LEFT COLUMN
+    LDA #9
+    ' PARAMETER 0: LEFT
+    STA $FF04
+    ' TOP ROW
+    LDA #22
+    ' PARAMETER 1: TOP
+    STA $FF05
+    ' RIGHT COLUMN
+    LDA #52
+    ' PARAMETER 2: RIGHT
+    STA $FF06
+    ' BOTTOM ROW
+    LDA #29
+    ' PARAMETER 3: BOTTOM
+    STA $FF07
+    ' CLEAR REGION FUNCTION
+    LDA #14
+    ' SELECT FUNCTION
+    STA $FF01
+    ' CONSOLE API GROUP
+    LDA #2
+    ' SEND REQUEST
+    STA $FF00
+    ' WAIT FOR THE CLEAR TO FINISH
+    JSR $FFF4
+    ' RETURN FROM MACHINE CODE
+    RTS
 endproc
 '=============================================================================
 ' Clear the message area on the screen
 '=============================================================================
 proc clear_msg_area()
-    SYS CLEARCODE ' CALL THE ASSEMBLED ROUTINE
+    ' CALL THE ASSEMBLED ROUTINE
+    SYS CLEARCODE
     IF PEEK($FF02)<>0 THEN PRINT "CLEAR REGION FAILED":STOP
     CURSOR 9,23
 endproc
