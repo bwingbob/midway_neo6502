@@ -1,21 +1,13 @@
-#
-#		Where executables are
-#
+#!/bin/bash
+set -e
+
 BINDIR="/home/bob/Projects/neo6502"
-#
-#		Convert graphics files and put in storage (which is the SD Card/USB stick in the emulator.)
-#		This takes the 3 png files and creates graphics.gfx
-# 
-#python $BINDIR/makeimg.zip
-#cp graphics.gfx storage
-#       Remove the old program.bas if it exists
-rm -f program.bas
-#
-#		Convert source.bsc to a tokenised program
-#
-python3 $BINDIR/makebasic.zip Midway_Conversion.bsc -oprogram.bas
-#
-#		Run it in the emulator. Loads program.bas in to 'page' (where program code goes)
-#		Then start the interpreter and runs the program (warm just starts it)
-#
-$BINDIR/neo	program.bas@page exec
+
+TEMP_SOURCE=$(mktemp)
+trap 'rm -f "$TEMP_SOURCE"' EXIT
+
+# Strip comments from a temporary copy, preserving the original source.
+python3 strip_basic_comments.py Midway_Neo.bsc > "$TEMP_SOURCE"
+rm -f Midway_Neo.bas
+python3 "$BINDIR/makebasic.zip" "$TEMP_SOURCE" -oMidway_Neo.bas
+"$BINDIR/neo" Midway_Neo.bas@page exec
