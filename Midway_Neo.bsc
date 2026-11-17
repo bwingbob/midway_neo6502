@@ -4,7 +4,7 @@ CALL init_clearcode()
 LPAD=9
 REPEAT
     RESTORE :CLS:CURSOR 16,9:PRINT "** MIDWAY CAMPAIGN **":CURSOR 9,13:PRINT
-    CURSOR 9,15:PRINT "Ported to Neo6502 retro computer"
+    CURSOR 10,15:PRINT "For the Neo6502 retro computer"
     CURSOR LPAD,17:CALL print_command_help()
     'Add random delay
     CURSOR 16,24:PRINT "PRESS A KEY TO BEGIN";
