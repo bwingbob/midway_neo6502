@@ -1,0 +1,1273 @@
+' 23-Dec-80
+INK 15,4
+CALL init_clearcode()
+LPAD=9
+REPEAT
+    RESTORE :CLS:CURSOR 16,9:PRINT "** MIDWAY CAMPAIGN **":CURSOR 9,13:PRINT
+    CURSOR 10,15:PRINT "For the Neo6502 retro computer"
+    CURSOR LPAD,17:CALL print_command_help()
+    'Add random delay
+    CURSOR 16,24:PRINT "PRESS A KEY TO BEGIN";
+    REPEAT:UNTIL INKEY$()<>""
+    CLS
+    CALL init_data()
+    CALL draw_battle_screen()
+    CALL play_battle()
+UNTIL A$<>"Y"
+END
+'=============================================================================
+' Run the battle until it ends
+'=============================================================================
+proc play_battle()
+    REPEAT
+        CALL update_map():CALL update_task_force_status():CALL update_contacts()
+        IF F9<>0
+            CALL clear_msg_area()
+            CALL read_player_commands()
+            CALL schedule_time_advance()
+        ENDIF
+        CALL update_japanese_strategy()
+        CALL reinforce_japanese_cap()
+        CALL plan_japanese_strikes()
+        CALL launch_and_prepare_japanese_strikes()
+        CALL advance_game_time()
+        CALL perform_searches()
+        CALL process_arriving_strikes()
+        CALL update_ship_damage()
+        CALL recover_strikes()
+        CALL check_battle_end()
+    UNTIL BATTLE_OVER
+    CALL print_battle_report()
+endproc
+'=============================================================================
+' Initialize the arrays and reset the game state
+'=============================================================================
+proc init_data()
+    IF DATA_INITIALIZED=0
+        ' Group positions, detection, course, speed and defenses
+        DIM GROUP_DATA(5,7)
+        ' Aircraft, group assignment and damage for ships and Midway
+        DIM CARRIER_BASE_DATA(8,9)
+        ' Aircraft, target, timing and origin of each strike
+        DIM STRIKE_DATA(9,9)
+        ' Aircraft combat weighting
+        DIM AIRCRAFT_COMBAT_FACTOR(5)
+        ' Per-group attack-selection flag
+        DIM GROUP_ATTACK_CHOICE_OPEN(5)
+        ' Map column
+        DIM GROUP_MAP_X(5)
+        ' Map row
+        DIM GROUP_MAP_Y(5)
+        ' Group marker flag, including offscreen markers
+        DIM GROUP_MARKER_ACTIVE(5)
+        ' Maps a contact number to a group index
+        DIM CONTACT_GROUP_INDEX(3)
+        ' Group names
+        DIM GROUP_NAMES$(5)
+        ' Ship names
+        DIM SHIP_NAMES$(8)
+        ' Aircraft type names
+        DIM AIRCRAFT_TYPES$(5)
+        GROUP_NAMES$(0)="CARRIER GROUP":SHIP_NAMES$(0)="AKAGI":SHIP_NAMES$(1)="KAGA":AIRCRAFT_TYPES$(0)="F4F's"
+        GROUP_NAMES$(1)="TRANSPORT GROUP":SHIP_NAMES$(2)="SORYU":SHIP_NAMES$(3)="HIRYU":AIRCRAFT_TYPES$(1)="ZEKES"
+        GROUP_NAMES$(2)="CRUISER GROUP":SHIP_NAMES$(4)="ENTERPRISE":SHIP_NAMES$(5)="HORNET":AIRCRAFT_TYPES$(2)="SBD's"
+        GROUP_NAMES$(3)="TASK FORCE 16":SHIP_NAMES$(6)="YORKTOWN":AIRCRAFT_TYPES$(3)="VALS"
+        GROUP_NAMES$(4)="TASK FORCE 17":SHIP_NAMES$(7)="MIDWAY":AIRCRAFT_TYPES$(4)="TBD's"
+        GROUP_NAMES$(5)="MIDWAY ISLAND":SHIP_NAMES$(8)="ZUIHO":AIRCRAFT_TYPES$(5)="KATES"
+        DATA_INITIALIZED=1
+    ENDIF
+
+    J9=0:V0=0:V1=0:T=720:D=3:Q=0.0:JX=0.0:LX=0.0:LPAD=9
+    SEED=TIME():SEED=SEED-INT(SEED/256)*256
+    FOR SKIP=1 TO SEED
+        DUMMY=RND(0)
+    NEXT
+    FOR I=0 TO 5
+        FOR J=2 TO 5
+            READ K
+            GROUP_DATA(I,J)=K
+        NEXT
+        FOR J=6 TO 7
+            READ Q
+            GROUP_DATA(I,J)=Q
+        NEXT
+    NEXT
+    FOR I=0 TO 5
+        READ J8,K8,L8
+        CALL initialize_group_position()
+    NEXT
+    F9=1
+    FOR I=0 TO 8
+        FOR J8=0 TO 3
+            READ K
+            CARRIER_BASE_DATA(I,J8)=K
+        NEXT
+        FOR J8=4 TO 8
+            CARRIER_BASE_DATA(I,J8)=0
+        NEXT
+    NEXT
+    C7=0:C6=1:C5=0
+    FOR I=0 TO 5
+        READ Q
+        AIRCRAFT_COMBAT_FACTOR(I)=Q
+        GROUP_MAP_X(I)=0:GROUP_MAP_Y(I)=0:GROUP_MARKER_ACTIVE(I)=0
+    NEXT
+    CARRIER_BASE_DATA(8,7)=CARRIER_BASE_DATA(8,1):CARRIER_BASE_DATA(8,1)=0
+    FOR I=0 TO 9
+        STRIKE_DATA(I,9)=-1
+    NEXT
+    S6=0.041:S7=0.043
+
+    DATA 0,1,0,25,0.1,0.02,0,1,0,18,0.2,0.01,0,1,0,25,0.1,0.01
+    DATA 0,3,0,25,0.1,0.06,0,4,0,25,0.1,0.04,2,5,0,0,0.25,0.04
+    DATA 270,90,525,230,60,560,230,60,560,25,20,380,25,20,380,0,0,0
+    DATA 0,21,21,21,0,30,23,30,0,21,21,21,0,21,21,21,3,27,38,14,3,27,35,15,4,25,37,13,5,14,14,10,1,15,0,15
+    DATA 1.5,1.4,1.3,1.3,1.2,1.0
+endproc
+'=============================================================================
+' Draw the fixed parts of the battle display
+'=============================================================================
+proc draw_battle_screen()
+    CURSOR 9,18:PRINT "ENTERPRISE";
+    CURSOR 9,19:PRINT "HORNET";
+    CURSOR 9,20:PRINT "YORKTOWN";
+    CURSOR 9,21:PRINT "MIDWAY";
+    FOR J=1 TO 12
+        CURSOR 7,J+3:PRINT "        ";"        ";"        ";"  ";
+    NEXT
+    FOR I=1 TO 12
+        FOR J=1 TO 12
+            CURSOR 7+2*I,J+3:PRINT ".";
+        NEXT
+    NEXT
+    CURSOR 33,4:PRINT "TF-16";:CURSOR 33,6:PRINT "TF-17";
+    CURSOR 19,16:PRINT "CAP - ON DECK - -- BELOW --";:CURSOR 23,17:PRINT "F4F SBD TBD F4F SBD TBD";
+    CALL update_aircraft_status()
+endproc
+'=============================================================================
+' Handle the player's carrier and course commands
+'=============================================================================
+proc print_command_help()
+    PRINT "COMMANDS ARE:":PRINT SPC(LPAD);"T-CHANGE TF COURSE CA-SET CAP"
+    PRINT SPC(LPAD);"A-ARM STRIKE       CL-CLEAR DECK"
+    PRINT SPC(LPAD);"L-LAUNCH STRIKE    # -WAIT # HOURS";
+endproc
+
+proc read_player_commands()
+    COMMAND_EXIT=0
+    REPEAT
+        PRINT "COMMAND: ";:INPUT A$;:A$=UPPER$(A$)
+        COMMAND_HANDLED=0:COMMAND_OK=1
+        IF A$=""
+            A$="0":COMMAND_EXIT=1:COMMAND_HANDLED=1
+        ELSE
+            X=ASC(MID$(A$,1,1))
+            IF (X>47) & (X<58) THEN COMMAND_EXIT=1:COMMAND_HANDLED=1
+            IF COMMAND_HANDLED=0
+                IF MID$(A$,1,1)="T" THEN COMMAND_HANDLED=1:CALL change_task_force_course()
+            ENDIF
+            IF COMMAND_HANDLED=0
+                IF MID$(A$,1,1)="A" THEN COMMAND_HANDLED=1:CALL arm_player_strike()
+            ENDIF
+            IF COMMAND_HANDLED=0
+                IF MID$(A$,1,1)="L" THEN COMMAND_HANDLED=1:CALL launch_player_strike()
+            ENDIF
+            IF COMMAND_HANDLED=0 & LEN(A$)>1
+                IF MID$(A$,1,2)="CA" THEN COMMAND_HANDLED=1:CALL set_player_cap()
+            ENDIF
+            IF COMMAND_HANDLED=0 & LEN(A$)>1
+                IF MID$(A$,1,2)="CL" THEN COMMAND_HANDLED=1:CALL clear_player_deck()
+            ENDIF
+        ENDIF
+        IF COMMAND_HANDLED=0
+            CALL clear_msg_area():CALL print_command_help():X=200:WAIT X
+            COMMAND_OK=0
+        ENDIF
+        IF COMMAND_OK=0 THEN CALL clear_msg_area():PRINT "TRY AGAIN. ";
+    UNTIL COMMAND_EXIT
+endproc
+
+proc change_task_force_course()
+    COMMAND_OK=0
+    PRINT SPC(LPAD);"WHICH TASK FORCE: ";:INPUT A$;:A$=UPPER$(A$)
+    IF A$<>""
+        I=LEN(A$):I=ASC(MID$(A$,I,1))-51
+        IF (I=3) | (I=4)
+            PRINT SPC(LPAD);"NEW COURSE FOR TF-";I+13;": ";:CALL read_numeric_input()
+            IF (J>=0) & (J<=360)
+                GROUP_DATA(I,4)=J:CALL update_task_force_status():COMMAND_OK=1
+            ENDIF
+        ENDIF
+    ENDIF
+endproc
+
+proc arm_player_strike()
+    COMMAND_OK=0
+    CALL select_carrier()
+    IF I<>0
+        X=I
+        IF CARRIER_BASE_DATA(I,4)+CARRIER_BASE_DATA(I,5)+CARRIER_BASE_DATA(I,6)=0
+            CALL clear_msg_area():PRINT "BRING AIRCRAFT TO ";:CALL shipname():PRINT " DECK.":PRINT SPC(LPAD);"F4F,SBD,TBD: ";:CALL read_numeric_input()
+            IF J>CARRIER_BASE_DATA(I,1) THEN J=CARRIER_BASE_DATA(I,1)
+            IF K>CARRIER_BASE_DATA(I,2) THEN K=CARRIER_BASE_DATA(I,2)
+            IF L>CARRIER_BASE_DATA(I,3) THEN L=CARRIER_BASE_DATA(I,3)
+            CARRIER_BASE_DATA(I,4)=J:CARRIER_BASE_DATA(I,1)=CARRIER_BASE_DATA(I,1)-J:CARRIER_BASE_DATA(I,5)=K+1000:CARRIER_BASE_DATA(I,2)=CARRIER_BASE_DATA(I,2)-K:CARRIER_BASE_DATA(I,6)=L:CARRIER_BASE_DATA(I,3)=CARRIER_BASE_DATA(I,3)-L:CALL update_aircraft_status():COMMAND_OK=1
+        ELSE
+            PRINT SPC(LPAD);:CALL shipname():PRINT " STRIKE ALREADY ON DECK.":X=500:WAIT X
+        ENDIF
+    ENDIF
+endproc
+
+proc clear_player_deck()
+    COMMAND_OK=0
+    CALL select_carrier()
+    IF I<>0 THEN CALL clear_flight_deck():CALL update_aircraft_status():COMMAND_OK=1
+endproc
+
+proc set_player_cap()
+    COMMAND_OK=0
+    CALL select_carrier()
+    IF I<>0
+        CALL clear_msg_area():PRINT "F4F's FOR ";:X=I:CALL shipname():PRINT " CAP: ";:CALL read_numeric_input()
+        CARRIER_BASE_DATA(I,1)=CARRIER_BASE_DATA(I,1)+CARRIER_BASE_DATA(I,7):CARRIER_BASE_DATA(I,7)=0
+        IF J<=CARRIER_BASE_DATA(I,1)
+            CARRIER_BASE_DATA(I,7)=J:CARRIER_BASE_DATA(I,1)=CARRIER_BASE_DATA(I,1)-J
+        ELSE
+            CARRIER_BASE_DATA(I,7)=CARRIER_BASE_DATA(I,1):CARRIER_BASE_DATA(I,1)=0:J=J-CARRIER_BASE_DATA(I,7)
+            IF J<CARRIER_BASE_DATA(I,4)
+                CARRIER_BASE_DATA(I,7)=CARRIER_BASE_DATA(I,7)+J:CARRIER_BASE_DATA(I,4)=CARRIER_BASE_DATA(I,4)-J
+            ELSE
+                CARRIER_BASE_DATA(I,7)=CARRIER_BASE_DATA(I,7)+CARRIER_BASE_DATA(I,4):CARRIER_BASE_DATA(I,4)=0
+            ENDIF
+        ENDIF
+        CALL update_aircraft_status():COMMAND_OK=1
+    ENDIF
+endproc
+
+proc launch_player_strike()
+    COMMAND_OK=0:LAUNCH_VALID=1:L=0
+    FOR K=0 TO 2
+        IF GROUP_DATA(K,2)>0 THEN L=L+1:CONTACT_GROUP_INDEX(L)=K
+    NEXT
+    IF L=0 THEN PRINT SPC(LPAD);"NO TARGETS.":X=100:WAIT X:LAUNCH_VALID=0
+    IF LAUNCH_VALID
+        CALL select_carrier()
+        IF I=0 THEN LAUNCH_VALID=0
+    ENDIF
+    IF LAUNCH_VALID
+        IF (CARRIER_BASE_DATA(I,5)+CARRIER_BASE_DATA(I,6)<=0) | (CARRIER_BASE_DATA(I,5)>=1000)
+            X=I:PRINT SPC(LPAD);:CALL shipname():PRINT " HAS NO STRIKE READY.":X=100:WAIT X:LAUNCH_VALID=0
+        ENDIF
+    ENDIF
+    IF LAUNCH_VALID
+        J=L:C9=L
+        IF L>1
+            PRINT SPC(LPAD);"TARGET CONTACT: ";:CALL read_numeric_input()
+            IF (J<1) | (J>C9) THEN LAUNCH_VALID=0
+        ENDIF
+    ENDIF
+    IF LAUNCH_VALID
+        J=CONTACT_GROUP_INDEX(J):X=J:Y=CARRIER_BASE_DATA(I,0):CALL calculate_distance()
+        IF R>200 THEN CALL clear_msg_area():PRINT -INT(-R);" NAUTICAL MILES, OUT OF RANGE.":X=100:WAIT X:LAUNCH_VALID=0
+    ENDIF
+    IF LAUNCH_VALID
+        L=R*0.3
+        IF (I<>7) & ((T+L+L<240) | (T+L+L>1140))
+            CALL clear_msg_area():PRINT "NO NIGHT CARRIER LANDINGS.":X=100:WAIT X:LAUNCH_VALID=0
+        ENDIF
+    ENDIF
+    IF LAUNCH_VALID
+        IF (T+L<240) | (T+L>1140) THEN CALL clear_msg_area():PRINT "NO NIGHT ATTACKS.":X=100:WAIT X:LAUNCH_VALID=0
+    ENDIF
+    IF LAUNCH_VALID
+        K=0:LAUNCH_SLOT_FOUND=0
+        REPEAT
+            IF STRIKE_DATA(K,9)<0
+                LAUNCH_SLOT_FOUND=1
+            ELSE
+                K=K+1
+            ENDIF
+        UNTIL (K>=10) | LAUNCH_SLOT_FOUND
+        IF K>=10 THEN CALL clear_msg_area():PRINT "TOO MANY STRIKES ALOFT.":X=100:WAIT X:LAUNCH_VALID=0
+    ENDIF
+    IF LAUNCH_VALID
+        STRIKE_DATA(K,0)=CARRIER_BASE_DATA(I,4):STRIKE_DATA(K,2)=CARRIER_BASE_DATA(I,5):STRIKE_DATA(K,4)=CARRIER_BASE_DATA(I,6):CARRIER_BASE_DATA(I,4)=0:CARRIER_BASE_DATA(I,5)=0:CARRIER_BASE_DATA(I,6)=0:STRIKE_DATA(K,6)=J:STRIKE_DATA(K,9)=I
+        STRIKE_DATA(K,7)=T+L:STRIKE_DATA(K,8)=T+L+L:STRIKE_DATA(K,3)=1:STRIKE_DATA(K,5)=0:STRIKE_DATA(K,1)=0:IF STRIKE_DATA(K,2)/(STRIKE_DATA(K,2)+STRIKE_DATA(K,4))>RND(0) THEN STRIKE_DATA(K,1)=1
+        X=I:PRINT SPC(LPAD);:CALL shipname():PRINT " STRIKE TAKING OFF.";:CALL update_aircraft_status():COMMAND_OK=1
+    ENDIF
+endproc
+'=============================================================================
+' Advance the clock and update Japanese group positions
+'=============================================================================
+proc schedule_time_advance()
+    CALL clear_msg_area():T0=T+INT(VAL(A$)*60):D0=D:IF T0>1440 THEN D0=D+1
+    IF T0>1440 THEN T0=T0-1440
+    FOR I=4 TO 7
+        IF CARRIER_BASE_DATA(I,5)>999 THEN CARRIER_BASE_DATA(I,5)=CARRIER_BASE_DATA(I,5)-1000
+    NEXT
+endproc
+
+proc update_japanese_strategy()
+    FOR I=3 TO 4
+        X=I:Y=2:CALL calculate_distance():IF R<50 THEN C5=10
+    NEXT
+    F9=0:X=1:Y=5:CALL calculate_distance():IF R<15 THEN GROUP_DATA(1,5)=0
+    IF J9<>0 THEN GROUP_DATA(1,4)=270:GROUP_DATA(1,5)=18
+    IF (J9>0) | (C5>9) THEN GROUP_DATA(2,5)=25:GROUP_DATA(2,4)=270:IF C7>255 THEN GROUP_DATA(2,5)=10
+    IF C5<=9
+        X=2:Y=5:CALL calculate_distance()
+        IF R<=15
+            PRINT "CRUISERS BOMBARD ";:X=7:GROUP_DATA(2,2)=2:C5=C5+1:IF (J9=0) & (C7<=255) THEN GROUP_DATA(2,5)=0
+            IF C6>0 THEN F9=1:C6=0
+            N=0:H=0
+            FOR K=0 TO INT((255-C7)/4)
+                R=RND(0)
+                IF R<0.05 THEN H=H+1
+                IF R<0.1 THEN N=N+1
+            NEXT
+            N=N-H:D8=24:CALL apply_ship_damage():CALL update_aircraft_status()
+        ENDIF
+    ENDIF
+    X=5:Y=0:CALL calculate_distance():IF R>250 THEN X=0:Y=5:CALL calculate_bearing():GROUP_DATA(0,4)=A:X=100:WAIT X
+    IF R<100 THEN X=5:Y=0:CALL calculate_bearing():GROUP_DATA(0,4)=A:X=100:WAIT X
+    FOR K=6 DOWNTO 4
+        X=0:Y=CARRIER_BASE_DATA(K,0):IF (GROUP_DATA(Y,2)>0) & (CARRIER_BASE_DATA(K,8)<100) THEN CALL calculate_bearing():GROUP_DATA(0,4)=A
+    NEXT
+    IF J9>0 THEN GROUP_DATA(0,4)=270
+endproc
+
+proc reinforce_japanese_cap()
+    FOR I=0 TO 3
+        IF (CARRIER_BASE_DATA(I,7)<>5) & (CARRIER_BASE_DATA(I,8)<60)
+            CARRIER_BASE_DATA(I,7)=CARRIER_BASE_DATA(I,7)+CARRIER_BASE_DATA(I,1):CARRIER_BASE_DATA(I,1)=0
+            IF CARRIER_BASE_DATA(I,7)<5
+                CARRIER_BASE_DATA(I,7)=CARRIER_BASE_DATA(I,7)+CARRIER_BASE_DATA(I,4):CARRIER_BASE_DATA(I,4)=0:IF CARRIER_BASE_DATA(I,7)>5 THEN CARRIER_BASE_DATA(I,4)=CARRIER_BASE_DATA(I,7)-5:CARRIER_BASE_DATA(I,7)=5
+            ELSE
+                CARRIER_BASE_DATA(I,1)=CARRIER_BASE_DATA(I,7)-5:CARRIER_BASE_DATA(I,7)=5
+            ENDIF
+        ENDIF
+    NEXT
+endproc
+
+proc plan_japanese_strikes()
+    S9=0:A9=S9:A8=S9:I=0
+    IF T<=1140
+        JAPANESE_STRIKE_READY=0
+        REPEAT
+            IF CARRIER_BASE_DATA(I,4)+CARRIER_BASE_DATA(I,5)+CARRIER_BASE_DATA(I,6)>0
+                JAPANESE_STRIKE_READY=1:I=4
+            ELSE
+                I=I+1
+            ENDIF
+        UNTIL JAPANESE_STRIKE_READY | (I>=4)
+        IF JAPANESE_STRIKE_READY
+            JAPANESE_TARGET_FOUND=0
+            REPEAT
+                IF CARRIER_BASE_DATA(I,8)<60 THEN X=CARRIER_BASE_DATA(I,0):Y=0:CALL check_strike_eligibility():IF E=1 THEN JAPANESE_TARGET_FOUND=1
+                IF JAPANESE_TARGET_FOUND=0 THEN I=I+1
+            UNTIL JAPANESE_TARGET_FOUND | (I>=8)
+            IF I>=8
+                I=4:JAPANESE_TARGET_FOUND=0
+                REPEAT
+                    IF CARRIER_BASE_DATA(I,8)<100 THEN X=CARRIER_BASE_DATA(I,0):Y=0:CALL check_strike_eligibility():IF E=1 THEN JAPANESE_TARGET_FOUND=1
+                    IF JAPANESE_TARGET_FOUND=0 THEN I=I+1
+                UNTIL JAPANESE_TARGET_FOUND | (I>=8)
+                IF I>=8 THEN Y=0:X=5:CALL check_strike_eligibility():I=0:IF E=1 THEN I=7
+            ENDIF
+            S9=CARRIER_BASE_DATA(I,0)
+            IF S9>=5
+                I=0:JAPANESE_TARGET_FOUND=0
+                REPEAT
+                    IF (STRIKE_DATA(I,6)>=5) & (STRIKE_DATA(I,9)<>-1) & (STRIKE_DATA(I,1)<>-1)
+                        S9=0:JAPANESE_TARGET_FOUND=1
+                    ELSE
+                        I=I+1
+                    ENDIF
+                UNTIL JAPANESE_TARGET_FOUND | (I>=10)
+            ENDIF
+        ENDIF
+        IF GROUP_DATA(3,2)+GROUP_DATA(4,2)>0 THEN A9=1
+        Y=0:X=5:CALL calculate_distance()
+        IF R<=235
+            L=60*R/235
+            IF (T+L>=240) & (T+L+L<=1140) THEN A8=1:IF CARRIER_BASE_DATA(3,2)<12 THEN A9=1
+        ENDIF
+        IF A9=1 THEN A8=0
+    ENDIF
+endproc
+
+proc launch_and_prepare_japanese_strikes()
+    IF S9>=3
+        J=0:JAPANESE_SLOT_FOUND=0
+        REPEAT
+            IF STRIKE_DATA(J,9)=-1
+                JAPANESE_SLOT_FOUND=1
+            ELSE
+                J=J+1
+            ENDIF
+        UNTIL JAPANESE_SLOT_FOUND | (J>=10)
+        IF JAPANESE_SLOT_FOUND
+            STRIKE_DATA(J,6)=S9:STRIKE_DATA(J,9)=0:X=0:Y=S9:CALL calculate_distance():L=60*R/235:STRIKE_DATA(J,7)=T+L:STRIKE_DATA(J,8)=T+L+L:STRIKE_DATA(J,0)=0:STRIKE_DATA(J,2)=0:STRIKE_DATA(J,4)=0
+            FOR I=0 TO 3
+                IF CARRIER_BASE_DATA(I,8)<=60 THEN STRIKE_DATA(J,0)=STRIKE_DATA(J,0)+CARRIER_BASE_DATA(I,4):STRIKE_DATA(J,2)=STRIKE_DATA(J,2)+CARRIER_BASE_DATA(I,5):CARRIER_BASE_DATA(I,4)=0:CARRIER_BASE_DATA(I,5)=0:STRIKE_DATA(J,4)=STRIKE_DATA(J,4)+CARRIER_BASE_DATA(I,6):CARRIER_BASE_DATA(I,6)=0
+            NEXT
+            IF STRIKE_DATA(J,2)+STRIKE_DATA(J,4)=0 THEN STRIKE_DATA(J,9)=-1
+            STRIKE_DATA(J,3)=1:STRIKE_DATA(J,5)=0
+            IF STRIKE_DATA(J,9)<>-1 THEN STRIKE_DATA(J,1)=0:IF STRIKE_DATA(J,2)/(STRIKE_DATA(J,2)+STRIKE_DATA(J,4))>RND(0) THEN STRIKE_DATA(J,1)=1
+        ENDIF
+    ENDIF
+    FOR I=0 TO 3
+        CALL clear_flight_deck()
+        IF CARRIER_BASE_DATA(I,8)<=60
+            IF A9<>0
+                CARRIER_BASE_DATA(I,4)=CARRIER_BASE_DATA(I,1):CARRIER_BASE_DATA(I,5)=CARRIER_BASE_DATA(I,2):CARRIER_BASE_DATA(I,6)=CARRIER_BASE_DATA(I,3):CARRIER_BASE_DATA(I,1)=0:CARRIER_BASE_DATA(I,2)=0:CARRIER_BASE_DATA(I,3)=0
+            ELSE
+                IF A8<>0
+                    CARRIER_BASE_DATA(I,4)=INT(CARRIER_BASE_DATA(I,3)*0.5):CARRIER_BASE_DATA(I,5)=INT(CARRIER_BASE_DATA(I,2)*0.5):CARRIER_BASE_DATA(I,1)=CARRIER_BASE_DATA(I,1)-CARRIER_BASE_DATA(I,4):CARRIER_BASE_DATA(I,2)=CARRIER_BASE_DATA(I,2)-CARRIER_BASE_DATA(I,5)
+                    CARRIER_BASE_DATA(I,6)=INT(CARRIER_BASE_DATA(I,3)*0.5):CARRIER_BASE_DATA(I,3)=CARRIER_BASE_DATA(I,3)-CARRIER_BASE_DATA(I,6)
+                ENDIF
+            ENDIF
+            IF S9+A8+A9=0 THEN CARRIER_BASE_DATA(I,7)=CARRIER_BASE_DATA(I,7)+CARRIER_BASE_DATA(I,1):CARRIER_BASE_DATA(I,1)=0
+        ENDIF
+    NEXT
+endproc
+
+proc advance_game_time()
+    T1=30+INT(30*RND(0)):T=T+T1:IF (T>=T0) & (D=D0) THEN F9=1
+    IF T>1440 THEN D=D+1:T=T-1440
+    IF (T>=T0) & (D>=D0) THEN F9=1
+    FOR I=0 TO 4
+        GROUP_DATA(I,0)=GROUP_DATA(I,0)+T1*GROUP_DATA(I,5)*SIN(GROUP_DATA(I,4))/60
+        GROUP_DATA(I,1)=GROUP_DATA(I,1)+T1*GROUP_DATA(I,5)*COS(GROUP_DATA(I,4))/60
+    NEXT
+endproc
+'=============================================================================
+' Resolve daylight searches and clear contacts at night
+'=============================================================================
+proc perform_searches()
+    IF (T>1140) | (T<240)
+        FOR I=0 TO 4
+            GROUP_DATA(I,2)=0
+        NEXT
+        GROUP_DATA(0,3)=1
+    ELSE
+        P=1:IF (T<300) | ((T>720) & (T<780)) THEN P=3
+        FOR I=0 TO 2
+            IF (GROUP_DATA(I,2)<>2) & ((C7<512) | (I<>2))
+                IF GROUP_DATA(I,5)=0 THEN GROUP_DATA(I,5)=2
+                SEARCH_SKIP=0
+                IF (GROUP_DATA(I,2)=1) & (RND(0)>3*S7) THEN SEARCH_SKIP=1
+                IF SEARCH_SKIP=0
+                    IF RND(0)>P*S7 & GROUP_DATA(I,2)=0 THEN SEARCH_SKIP=1
+                    IF SEARCH_SKIP=0
+                        IF GROUP_DATA(I,2)<2 THEN GROUP_DATA(I,2)=GROUP_DATA(I,2)+1
+                        IF RND(0)<=3*S7 THEN IF GROUP_DATA(I,2)<2 THEN GROUP_DATA(I,2)=GROUP_DATA(I,2)+1
+                        PRINT "PBY SPOTS JAPANESE ";
+                        IF GROUP_DATA(I,2)=1
+                            PRINT "SHIPS."
+                        ELSE
+                            X=I:CALL print_groupname():PRINT "."
+                        ENDIF
+                        F9=1:X=500:WAIT X:CALL update_contacts()
+                    ENDIF
+                ENDIF
+            ENDIF
+        NEXT
+        IF GROUP_DATA(0,2)=2 THEN GROUP_DATA(0,3)=2
+        P=1:IF (T>720) & (T<780) THEN P=2
+        FOR I=3 TO 4
+            IF GROUP_DATA(I,2)<>2
+                IF RND(0)<P*S6 THEN GROUP_DATA(I,2)=1
+                SEARCH_SKIP=0
+                IF GROUP_DATA(I,2)=0 | RND(0)>3*S6 THEN SEARCH_SKIP=1
+                IF SEARCH_SKIP=0
+                    PRINT "JAPANESE SCOUT PLANES SIGHTED OVER":PRINT SPC(LPAD);:X=I:CALL print_groupname():PRINT ".":X=1000:WAIT X
+                    GROUP_DATA(I,2)=2:F9=1:CALL update_task_force_status():I=X
+                ENDIF
+            ENDIF
+        NEXT
+    ENDIF
+endproc
+'=============================================================================
+' Resolve arriving strikes against groups and ships
+'=============================================================================
+proc process_arriving_strikes()
+    FOR I=0 TO 5
+        GROUP_ATTACK_CHOICE_OPEN(I)=1
+    NEXT
+    FOR I=0 TO 9
+        IF (STRIKE_DATA(I,9)<>-1) & (STRIKE_DATA(I,7)<=T) & (STRIKE_DATA(I,1)<>-1)
+            IF (STRIKE_DATA(I,6)<>2) | (C7<=511)
+                J=1:IF STRIKE_DATA(I,6)>2 THEN J=2
+                FOR K=0 TO 4
+                    IF (K<>1) & (K<>3)
+                        IF STRIKE_DATA(I,K)=0 THEN STRIKE_DATA(I,K+1)=-1
+                        IF RND(0)<=0.2
+                            IF STRIKE_DATA(I,1)=STRIKE_DATA(I,K+1) THEN STRIKE_DATA(I,1)=-1
+                            STRIKE_DATA(I,K+1)=-1
+                        ENDIF
+                    ENDIF
+                NEXT
+                IF J<>2
+                    MISS_MESSAGE_PRINTED=0
+                    FOR K=0 TO 4
+                        IF (K<>1) & (K<>3)
+                            IF STRIKE_DATA(I,K)<>0 & STRIKE_DATA(I,K+1)<=-1
+                                IF MISS_MESSAGE_PRINTED THEN PRINT SPC(LPAD);
+                                X=STRIKE_DATA(I,9):CALL shipname():X=J:Y=K:PRINT " ";:CALL aircraft_type():PRINT " MISS TARGET.":X=200:WAIT X:F9=1
+                                MISS_MESSAGE_PRINTED=1
+                            ENDIF
+                        ENDIF
+                    NEXT
+                    CALL clear_msg_area()
+                ENDIF
+                IF (STRIKE_DATA(I,3)+STRIKE_DATA(I,5)<>-2) & (STRIKE_DATA(I,2)+STRIKE_DATA(I,4)<>0)
+                    GROUP_DATA(CARRIER_BASE_DATA(STRIKE_DATA(I,9),0),2)=2:GROUP_DATA(STRIKE_DATA(I,6),2)=2
+                    IF GROUP_DATA(0,2)=2 THEN GROUP_DATA(0,3)=2
+                    IF J=1 THEN X=STRIKE_DATA(I,9):CALL shipname()
+                    IF J=2 THEN PRINT "JAPANESE";
+                    PRINT " AIR STRIKE IS ATTACKING":PRINT SPC(LPAD);:IF J=1 THEN PRINT "JAPANESE ";
+                    X=STRIKE_DATA(I,6):CALL print_groupname():PRINT "!":X=200:WAIT X:CALL clear_msg_area():F9=1
+                    K=0:STRIKE_SHIP_FOUND=0
+                    IF STRIKE_DATA(I,6)<>2
+                        REPEAT
+                            IF (STRIKE_DATA(I,6)=CARRIER_BASE_DATA(K,0)) & (CARRIER_BASE_DATA(K,8)<100)
+                                STRIKE_SHIP_FOUND=1
+                            ELSE
+                                K=K+1
+                            ENDIF
+                        UNTIL (STRIKE_SHIP_FOUND=1) | (K>=9)
+                    ENDIF
+                    IF STRIKE_SHIP_FOUND=1
+                        CALL resolve_ship_strike()
+                    ELSE
+                        CALL attack_target_group()
+                    ENDIF
+                    CALL finish_strike()
+                ENDIF
+            ENDIF
+        ENDIF
+    NEXT
+endproc
+'=============================================================================
+' Attack a group without an available ship target
+'=============================================================================
+proc attack_target_group()
+    A$="IN":CALL apply_anti_aircraft_fire()
+    FOR K=4 DOWNTO 2
+        IF K<>3
+            IF STRIKE_DATA(I,K)<>0 & STRIKE_DATA(I,K+1)<>-1
+                PRINT STRIKE_DATA(I,K);" ";:X=J:Y=K:CALL aircraft_type():PRINT " ATTACK ";
+                E=GROUP_DATA(STRIKE_DATA(I,6),6)
+                IF K=4
+                    IF J=1 THEN E=E*0.5
+                    IF J<>1 THEN E=E*0.75
+                ENDIF
+                H=0:N=0
+                FOR M2=1 TO STRIKE_DATA(I,K)
+                    R=RND(0)
+                    IF R<E THEN H=H+1
+                    IF R<E+E THEN N=N+1
+                NEXT
+                N=N-H:D8=16:IF (K=4) & STRIKE_DATA(I,6)<>5 THEN D8=24:N=0
+                X=STRIKE_DATA(I,6):CALL apply_group_damage()
+            ENDIF
+        ENDIF
+    NEXT
+    A$="OUT":CALL apply_anti_aircraft_fire()
+endproc
+'=============================================================================
+' Resolve defending CAP and attacks on ships
+'=============================================================================
+proc resolve_ship_strike()
+    C9=0
+    FOR K=0 TO 8
+        IF CARRIER_BASE_DATA(K,0)=STRIKE_DATA(I,6) THEN C9=C9+CARRIER_BASE_DATA(K,7):CARRIER_BASE_DATA(K,7)=0
+    NEXT
+    STRIKE_ATTACK_SHIPS=1
+    IF C9<>0
+        K=2:IF RND(0)>0.5 THEN K=4
+        IF STRIKE_DATA(I,K+1)=-1 | STRIKE_DATA(I,K)=0 THEN K=6-K
+        IF GROUP_ATTACK_CHOICE_OPEN(STRIKE_DATA(I,6))=0 THEN K=4
+        IF K=4 THEN GROUP_ATTACK_CHOICE_OPEN(STRIKE_DATA(I,6))=0
+        CAP_DESTROYED=0
+        IF STRIKE_DATA(I,K+1)<>-1 & STRIKE_DATA(I,K)<>0
+            X=J:Y=K:PRINT "CAP ATTACKS ";:CALL aircraft_type():PRINT ".":L1=0:IF STRIKE_DATA(I,1)=STRIKE_DATA(I,K+1) THEN L1=STRIKE_DATA(I,0)
+            IF L1>0 THEN X=J:Y=0:PRINT SPC(LPAD);:CALL aircraft_type():Y=K:PRINT " DEFEND ";:CALL aircraft_type():PRINT "."
+            M=0:IF J=1 THEN M=1
+            E=(C9*AIRCRAFT_COMBAT_FACTOR(J-1))/(L1*AIRCRAFT_COMBAT_FACTOR(M)+STRIKE_DATA(I,K)*AIRCRAFT_COMBAT_FACTOR(K+M)):IF E>0.85 THEN E=0.85
+            H=0
+            FOR M3=1 TO STRIKE_DATA(I,K)
+                IF RND(0)<E THEN H=H+1
+            NEXT
+            CALL resolve_escort_combat()
+        ENDIF
+        IF CAP_DESTROYED=0
+            IF ((STRIKE_DATA(I,3)=-1) | (STRIKE_DATA(I,2)=0)) & ((STRIKE_DATA(I,5)=-1) | (STRIKE_DATA(I,4)=0)) THEN STRIKE_ATTACK_SHIPS=0
+        ENDIF
+        IF STRIKE_ATTACK_SHIPS=1 THEN X=500:WAIT X:CALL clear_msg_area()
+    ENDIF
+    IF STRIKE_ATTACK_SHIPS=1 THEN CALL attack_target_ships()
+    CALL return_combat_air_patrol()
+endproc
+'=============================================================================
+' Resolve the escort fighters' exchange with CAP
+'=============================================================================
+proc resolve_escort_combat()
+    CAP_DESTROYED=0
+    PRINT SPC(LPAD);"CAP SHOOTS DOWN ";H;" ";:X=J:Y=K:CALL aircraft_type():PRINT ".":STRIKE_DATA(I,K)=STRIKE_DATA(I,K)-H
+    IF L1<>0
+        X=500:WAIT X:CALL clear_msg_area():X=J:Y=0:CALL aircraft_type():PRINT " ATTACK CAP."
+        E=(L1*AIRCRAFT_COMBAT_FACTOR(M))/(C9*AIRCRAFT_COMBAT_FACTOR(J-1)):IF E>0.85 THEN E=0.85
+        H=0
+        FOR M4=1 TO C9
+            IF RND(0)<E THEN H=H+1
+        NEXT
+        X=J:Y=0:PRINT SPC(LPAD);:CALL aircraft_type():PRINT " SHOOT DOWN ";H;" ";:X=1:IF J=1 THEN X=2
+        CALL aircraft_type():PRINT "."
+        C9=C9-H
+        IF C9=0
+            CAP_DESTROYED=1
+        ELSE
+            E=0.5*(C9*AIRCRAFT_COMBAT_FACTOR(J-1))/(L1*AIRCRAFT_COMBAT_FACTOR(M)):IF E>0.85 THEN E=0.85
+            H=0
+            FOR M5=1 TO L1
+                IF RND(0)<E THEN H=H+1
+            NEXT
+            PRINT SPC(LPAD);"CAP SHOOTS DOWN ";H;" ";:X=J:CALL aircraft_type():PRINT "."
+            STRIKE_DATA(I,0)=STRIKE_DATA(I,0)-H
+        ENDIF
+    ENDIF
+endproc
+'=============================================================================
+' Attack ships after passing through CAP
+'=============================================================================
+proc attack_target_ships()
+    A$="IN":CALL apply_anti_aircraft_fire()
+    FOR K=4 DOWNTO 2
+        IF K<>3
+            IF STRIKE_DATA(I,K)<>0 & STRIKE_DATA(I,K+1)<>-1
+                M=0
+                FOR M6=0 TO 8
+                    CARRIER_BASE_DATA(M6,9)=0:IF (CARRIER_BASE_DATA(M6,8)<100) & (CARRIER_BASE_DATA(M6,0)=STRIKE_DATA(I,6)) THEN M=M+1
+                NEXT
+                O=-1
+                FOR N=1 TO M
+                    REPEAT
+                        O=O+1
+                    UNTIL (CARRIER_BASE_DATA(O,0)=STRIKE_DATA(I,6)) & ((CARRIER_BASE_DATA(O,8)<100) | (M<=0))
+                    P=M:IF P=0 THEN P=1
+                    CARRIER_BASE_DATA(O,9)=INT((STRIKE_DATA(I,K)+P-N)/P)
+                NEXT
+                FOR M7=0 TO 8
+                    IF CARRIER_BASE_DATA(M7,9)<>0
+                        PRINT CARRIER_BASE_DATA(M7,9);" ";:X=J:Y=K:CALL aircraft_type():PRINT " ATTACK ";
+                        N=0:H=0:E=0.2:IF (K=4) & (J=1) THEN E=0.14
+                        FOR M=1 TO CARRIER_BASE_DATA(M7,9)
+                            R=RND(0)
+                            IF R<E THEN H=H+1
+                            IF R<E+E THEN N=N+1
+                        NEXT
+                        D8=16:IF (K=4) & (M7<>7) THEN D8=24
+                        N=N-H:IF D8<>16 THEN N=0
+                        X=M7:CALL apply_ship_damage():CALL update_aircraft_status()
+                    ENDIF
+                NEXT
+            ENDIF
+        ENDIF
+    NEXT
+    A$="OUT":X=500:WAIT X:CALL clear_msg_area():CALL apply_anti_aircraft_fire()
+endproc
+'=============================================================================
+' Return surviving CAP to ships or the airbase
+'=============================================================================
+proc return_combat_air_patrol()
+    IF C9<>0
+        M=0
+        FOR M8=0 TO 8
+            CARRIER_BASE_DATA(M8,9)=0:IF (CARRIER_BASE_DATA(M8,8)<=60) & (CARRIER_BASE_DATA(M8,0)=STRIKE_DATA(I,6)) THEN M=M+1
+        NEXT
+        IF M=0
+            IF STRIKE_ATTACK_SHIPS=0 THEN PRINT SPC(LPAD);
+            X=STRIKE_DATA(I,6):CALL print_groupname():PRINT " CAP SPLASHES.":X=1000:WAIT X
+        ELSE
+            O=-1
+            FOR N=1 TO M
+                REPEAT
+                    O=O+1
+                UNTIL (CARRIER_BASE_DATA(O,0)=STRIKE_DATA(I,6)) & (CARRIER_BASE_DATA(O,8)<=60)
+                CARRIER_BASE_DATA(O,7)=INT((C9+M-N)/M)
+            NEXT
+        ENDIF
+    ENDIF
+endproc
+'=============================================================================
+' Mark a strike's aircraft groups as having completed their attack
+'=============================================================================
+proc finish_strike()
+    FOR K=1 TO 5
+        IF (K<>2) & (K<>4) THEN STRIKE_DATA(I,K)=-1
+    NEXT
+    CALL update_aircraft_status()
+endproc
+'=============================================================================
+' Resolve explosions and repairs for damaged ships
+'=============================================================================
+proc update_ship_damage()
+    FOR M1=0 TO 8
+        IF (CARRIER_BASE_DATA(M1,8)>=10) & (CARRIER_BASE_DATA(M1,8)<100)
+            P=0.05:IF M1<4 THEN P=0.1
+            IF RND(0)<=P
+                X=M1:PRINT "EXPLOSION ON ";:D8=12:K=2:N=0:H=1:CALL apply_ship_damage():CALL update_aircraft_status()
+            ENDIF
+            IF CARRIER_BASE_DATA(M1,8)<100
+                P=0.2:IF (M1>3) & (M1<8) THEN P=0.4
+                IF RND(0)<=P THEN CARRIER_BASE_DATA(M1,8)=CARRIER_BASE_DATA(M1,8)-5*RND(0):IF CARRIER_BASE_DATA(M1,8)<0 THEN CARRIER_BASE_DATA(M1,8)=0
+            ENDIF
+        ENDIF
+    NEXT
+endproc
+'=============================================================================
+' Recover strikes that have reached their return time
+'=============================================================================
+proc recover_strikes()
+    FOR J=0 TO 9
+        IF STRIKE_DATA(J,9)<>-1
+            IF T>=STRIKE_DATA(J,8)
+                IF STRIKE_DATA(J,9)<4
+                    CALL recover_japanese_strike()
+                ELSE
+                    F9=1:I=STRIKE_DATA(J,9)
+                    IF CARRIER_BASE_DATA(I,8)>60
+                        CALL divert_american_strike()
+                    ELSE
+                        CALL land_american_strike()
+                    ENDIF
+                ENDIF
+                STRIKE_DATA(J,9)=-1
+            ENDIF
+        ENDIF
+    NEXT
+    V2=0
+    FOR J=0 TO 9
+        IF STRIKE_DATA(J,9)<>-1 THEN V2=1:J=10
+    NEXT
+endproc
+
+proc divert_american_strike()
+    RECOVERY_FOUND=0
+    IF I>5 | (CARRIER_BASE_DATA(4,8)>60 & CARRIER_BASE_DATA(5,8)>60)
+        K=3
+        REPEAT
+            K=K+1
+            IF CARRIER_BASE_DATA(K,8)<=60
+                X=CARRIER_BASE_DATA(I,0):Y=CARRIER_BASE_DATA(K,0):CALL calculate_distance()
+                IF R/100<RND(0) THEN RECOVERY_FOUND=1
+            ENDIF
+        UNTIL (K>=7) | RECOVERY_FOUND
+    ELSE
+        K=4:IF I=4 THEN K=5
+        RECOVERY_FOUND=1
+    ENDIF
+    IF RECOVERY_FOUND
+        X=I:CALL shipname():PRINT " STRIKE DIVERTED TO ";:I=K:X=I:CALL shipname():PRINT :PRINT SPC(LPAD);
+        CALL land_american_strike()
+    ELSE
+        X=I:CALL shipname():PRINT " STRIKE SPLASHES!":X=500:WAIT X:CALL clear_msg_area()
+    ENDIF
+endproc
+
+proc land_american_strike()
+    PRINT "STRIKE LANDING ON ";:X=I:CALL shipname():PRINT ".":CALL clear_flight_deck():CARRIER_BASE_DATA(I,1)=CARRIER_BASE_DATA(I,1)+STRIKE_DATA(J,0)
+    CARRIER_BASE_DATA(I,2)=CARRIER_BASE_DATA(I,2)+STRIKE_DATA(J,2):CARRIER_BASE_DATA(I,3)=CARRIER_BASE_DATA(I,3)+STRIKE_DATA(J,4):CALL update_aircraft_status()
+endproc
+
+proc recover_japanese_strike()
+    L=0
+    FOR I=0 TO 3
+        CALL clear_flight_deck():IF CARRIER_BASE_DATA(I,8)<=60 THEN L=L+1
+    NEXT
+    IF L>0
+        FOR L1=0 TO 2
+            K=L1*2:M=-1
+            FOR I=1 TO L
+                REPEAT
+                    M=M+1
+                UNTIL CARRIER_BASE_DATA(M,8)<60
+                CARRIER_BASE_DATA(M,1+K/2)=CARRIER_BASE_DATA(M,1+K/2)+INT((L+STRIKE_DATA(J,K)-I)/L)
+            NEXT
+        NEXT
+        FOR I=0 TO 3
+            IF CARRIER_BASE_DATA(I,1)+CARRIER_BASE_DATA(I,2)+CARRIER_BASE_DATA(I,3)>=96
+                REPEAT
+                    FOR K=1 TO 3
+                        IF CARRIER_BASE_DATA(I,K)>0 THEN CARRIER_BASE_DATA(I,K)=CARRIER_BASE_DATA(I,K)-1
+                    NEXT
+                UNTIL CARRIER_BASE_DATA(I,1)+CARRIER_BASE_DATA(I,2)+CARRIER_BASE_DATA(I,3)<96
+            ENDIF
+        NEXT
+    ENDIF
+endproc
+'=============================================================================
+' Check whether the battle can end
+'=============================================================================
+proc check_battle_end()
+    X=0
+    FOR I=0 TO 3
+        IF CARRIER_BASE_DATA(I,8)<=60 THEN X=X+1
+    NEXT
+    J9=0:IF X=0 THEN J9=1
+    BATTLE_OVER=0
+    IF V2=0
+        IF J9=1 & GROUP_DATA(0,0)<0 THEN BATTLE_OVER=1
+        IF BATTLE_OVER=0
+            C9=0:FOR I=0 TO 3:C9=C9+CARRIER_BASE_DATA(I,8):NEXT
+            IF C9>=400 THEN BATTLE_OVER=1
+            IF BATTLE_OVER=0
+                IF GROUP_DATA(3,0)>=1150 | GROUP_DATA(4,0)>=1150 THEN BATTLE_OVER=1
+                IF BATTLE_OVER=0
+                    C9=0:FOR I=4 TO 7:C9=C9+CARRIER_BASE_DATA(I,8):NEXT
+                    IF C9>=400 THEN BATTLE_OVER=1
+                ENDIF
+            ENDIF
+        ENDIF
+    ENDIF
+endproc
+'=============================================================================
+' Select an operational carrier or Midway
+'=============================================================================
+proc select_carrier()
+    I=0:PRINT SPC(LPAD);"WHICH CARRIER: ";:INPUT A$;:A$=UPPER$(A$)
+    IF A$="E" THEN I=4
+    IF A$="H" THEN I=5
+    IF A$="Y" THEN I=6
+    IF A$="M" THEN I=7
+    IF I<>0
+        IF CARRIER_BASE_DATA(I,8)>=60
+            X=I:I=0:PRINT SPC(LPAD);:CALL shipname():PRINT " IS NOT OPERATIONAL.":X=500:WAIT X
+        ENDIF
+    ENDIF
+endproc
+'=============================================================================
+' Read up to three numeric values into J, K and L
+'=============================================================================
+proc read_numeric_input()
+    INPUT A$;:J=0:K=J:L=J
+    IF LEN(A$)>0
+        X=1:CALL parse_input_number():J=L:L=0
+        IF X<=LEN(A$)
+            CALL parse_input_number():K=L:L=0
+            IF X<=LEN(A$) THEN CALL parse_input_number()
+        ENDIF
+    ENDIF
+endproc
+
+proc parse_input_number()
+    Y=X:L=0
+    REPEAT
+        IF Y<=LEN(A$)
+            L=ASC(MID$(A$,Y,1))
+            IF L>47 & L<58 THEN Y=Y+1
+        ENDIF
+    UNTIL (Y>LEN(A$)) | (L<48) | (L>57)
+    L=0:IF Y>X THEN L=VAL(MID$(A$,X,Y-X))
+    X=Y
+    IF X<LEN(A$)
+        Y=ASC(MID$(A$,X,1))
+        REPEAT
+            IF (Y<48 | Y>57) & X<LEN(A$) THEN X=X+1:Y=ASC(MID$(A$,X,1))
+        UNTIL ((Y>=48) & (Y<=57)) | (X>=LEN(A$))
+    ENDIF
+endproc
+'=============================================================================
+' Display the battle report and ask whether to play again
+'=============================================================================
+proc print_battle_report()
+    CLS:CURSOR LPAD,3:PRINT "THE BATTLE IS OVER. REPORT:":V2=0:V3=0:P=0:V=0:PRINT SPC(LPAD);"CARRIER    DAMAGE":PRINT SPC(LPAD);"__________ ______"
+    Y1=3
+    FOR X=0 TO 3
+        CALL print_ship_damage_report():Y1=Y1+1:WAIT 100
+    NEXT
+    X=8:V2=V2+V:V=0:CALL print_ship_damage_report():V2=V2+V*0.5:P1=302-P:V=0:P=0
+    CURSOR LPAD,11:PRINT "---------- ------"
+    Y1=9
+    FOR X=4 TO 7
+        CALL print_ship_damage_report():Y1=Y1+1:WAIT 100
+    NEXT
+    PRINT :PRINT SPC(LPAD);"THE JAPANESE LOST ";P1;" PLANES.":V2=V2+P1*5
+    P=269-P:V3=V3+V+P*5:PRINT SPC(LPAD);"THE UNITED STATES LOST ";P;" PLANES.":PRINT
+    X=5:PRINT SPC(LPAD);:CALL print_groupname():PRINT " HAS ";:IF J9>0 THEN PRINT "NOT ";
+    PRINT "FALLEN."
+    IF J9=0 THEN V3=V3+1000
+    V0=V2+V0:V1=V1+V3:V=V0-V1
+    IF V<0
+        PRINT SPC(LPAD);"JAPANESE ";:V=-V
+    ELSE
+        PRINT SPC(LPAD);"UNITED STATES ";
+    ENDIF
+    A$="MARGINAL":IF V>=1000 THEN A$="TACTICAL":IF V>=2000 THEN A$="STRATEGIC"
+    PRINT A$;" VICTORY":PRINT :PRINT :PRINT SPC(LPAD);"PLAY AGAIN (Y/N): ";:INPUT A$:A$=UPPER$(A$)
+endproc
+'=============================================================================
+' Display a ship's damage and accumulate its score and aircraft
+'=============================================================================
+proc print_ship_damage_report()
+    CURSOR LPAD,Y1+3:CALL shipname():CURSOR 13+LPAD,Y1+3
+    A$="NONE":IF CARRIER_BASE_DATA(X,8)>0 THEN A$="LIGHT":IF CARRIER_BASE_DATA(X,8)>=60 THEN A$="HEAVY":IF CARRIER_BASE_DATA(X,8)>=100 THEN A$="SUNK"
+    IF X=7 & CARRIER_BASE_DATA(X,8)>=100 THEN A$="DESTROYED"
+    PRINT A$:IF CARRIER_BASE_DATA(X,8)>0 THEN V=V+100
+    IF CARRIER_BASE_DATA(X,8)>=60 THEN V=V+200
+    IF CARRIER_BASE_DATA(X,8)>=100 THEN V=V+700
+    P=P+CARRIER_BASE_DATA(X,1)+CARRIER_BASE_DATA(X,2)+CARRIER_BASE_DATA(X,3)+CARRIER_BASE_DATA(X,4)+CARRIER_BASE_DATA(X,5)+CARRIER_BASE_DATA(X,6)+CARRIER_BASE_DATA(X,7)
+endproc
+'=============================================================================
+' Initialize a group's position and course
+'=============================================================================
+proc initialize_group_position()
+    LX=L8+175*RND(0):Q=RND(0):JX=J8+K8*RND(0)
+    IF I<3 THEN LX=LX+200*Q
+    GROUP_DATA(I,0)=850+LX*SIN(JX):GROUP_DATA(I,1)=450+LX*COS(JX)
+    IF I>=3
+        IF I=5 THEN GROUP_DATA(I,0)=850:GROUP_DATA(I,1)=450
+        IF GROUP_DATA(I,0)>1124 THEN GROUP_DATA(I,0)=1124
+        IF GROUP_DATA(I,1)>1149 THEN GROUP_DATA(I,1)=1149
+    ENDIF
+    JX=JX+180
+    IF JX>360 THEN JX=JX-360
+    IF I<3
+        GROUP_DATA(I,4)=JX
+    ELSE
+        GROUP_DATA(I,4)=205:IF I=5 THEN GROUP_DATA(I,4)=0
+    ENDIF
+endproc
+'=============================================================================
+' Clear the notification region on the screen
+'=============================================================================
+proc init_clearcode()
+    ' RESERVE AND ASSEMBLE CODE WITHOUT LISTING
+    CLEARCODE=ALLOC(37):P=CLEARCODE:O=1
+    ' WAIT FOR THE PREVIOUS API REQUEST
+    JSR $FFF4
+    ' LEFT COLUMN
+    LDA #9
+    ' PARAMETER 0: LEFT
+    STA $FF04
+    ' TOP ROW
+    LDA #22
+    ' PARAMETER 1: TOP
+    STA $FF05
+    ' RIGHT COLUMN
+    LDA #52
+    ' PARAMETER 2: RIGHT
+    STA $FF06
+    ' BOTTOM ROW
+    LDA #29
+    ' PARAMETER 3: BOTTOM
+    STA $FF07
+    ' CLEAR REGION FUNCTION
+    LDA #14
+    ' SELECT FUNCTION
+    STA $FF01
+    ' CONSOLE API GROUP
+    LDA #2
+    ' SEND REQUEST
+    STA $FF00
+    ' WAIT FOR THE CLEAR TO FINISH
+    JSR $FFF4
+    ' RETURN FROM MACHINE CODE
+    RTS
+endproc
+'=============================================================================
+' Clear the message area on the screen
+'=============================================================================
+proc clear_msg_area()
+    ' CALL THE ASSEMBLED ROUTINE
+    SYS CLEARCODE
+    IF PEEK($FF02)<>0 THEN PRINT "CLEAR REGION FAILED":STOP
+    CURSOR 9,23
+endproc
+'=============================================================================
+' Clear the flight deck for carrier or base I
+'=============================================================================
+proc clear_flight_deck()
+    IF CARRIER_BASE_DATA(I,5)>999 THEN CARRIER_BASE_DATA(I,5)=CARRIER_BASE_DATA(I,5)-1000
+    CARRIER_BASE_DATA(I,1)=CARRIER_BASE_DATA(I,1)+CARRIER_BASE_DATA(I,4)
+    CARRIER_BASE_DATA(I,4)=0
+    CARRIER_BASE_DATA(I,2)=CARRIER_BASE_DATA(I,2)+CARRIER_BASE_DATA(I,5)
+    CARRIER_BASE_DATA(I,5)=0
+    CARRIER_BASE_DATA(I,3)=CARRIER_BASE_DATA(I,3)+CARRIER_BASE_DATA(I,6)
+    CARRIER_BASE_DATA(I,6)=0
+endproc
+'=============================================================================
+' Apply target group anti-aircraft fire to a strike
+'=============================================================================
+proc apply_anti_aircraft_fire()
+    PRINT "ON THE WAY ";A$;", ";:X=STRIKE_DATA(I,6):CALL print_groupname():PRINT " AA":PRINT SPC(LPAD);"SHOOTS DOWN ";
+    FOR K=0 TO 4
+        IF (K<>1) & (K<>3)
+            IF STRIKE_DATA(I,K)<>0 & STRIKE_DATA(I,K+1)<>-1
+                E=0.4:IF K=2 THEN E=0.7
+                IF K=4 THEN E=1
+                E=GROUP_DATA(STRIKE_DATA(I,6),7)*E:H=0
+                FOR X=1 TO STRIKE_DATA(I,K)
+                    IF RND(0)<E THEN H=H+1
+                NEXT
+                PRINT H;" ";:X=J:Y=K:CALL aircraft_type():PRINT ". ";:STRIKE_DATA(I,K)=STRIKE_DATA(I,K)-H
+            ENDIF
+        ENDIF
+    NEXT
+    X=1000:WAIT X:CALL clear_msg_area()
+endproc
+'=============================================================================
+' Apply damage to a ship or airbase
+'=============================================================================
+proc apply_ship_damage()
+    IF CARRIER_BASE_DATA(X,8)>=100
+        X=CARRIER_BASE_DATA(X,0)
+        CALL apply_group_damage()
+    ELSE
+        CALL shipname():PRINT "!":PRINT SPC(LPAD);:CALL shipname():CALL print_hit_report()
+        S0=0:IF ((K=2) | (X=7)) & (CARRIER_BASE_DATA(X,4)+CARRIER_BASE_DATA(X,5)+CARRIER_BASE_DATA(X,6)>0) THEN S0=1
+        IF S0 & (H+N>0) THEN PRINT SPC(LPAD);"SECONDARY EXPLOSIONS!";
+        D9=D8*(1+S0)
+        IF H>0
+            FOR Y3=1 TO H
+                CALL apply_hit_damage()
+            NEXT
+        ENDIF
+        D9=D8*(1+S0+S0)/3
+        IF N>0
+            FOR Y4=1 TO N
+                CALL apply_hit_damage()
+            NEXT
+        ENDIF
+        WAIT 500
+    ENDIF
+endproc
+
+proc apply_hit_damage()
+    D7=D9*RND(0):IF X=7 THEN D7=D7/3
+    IF X=8 THEN D7=D7*2
+    IF (K<>4) | (X=7)
+        P=6:IF (T<240) | (T>1140) THEN P=7
+        FOR L1=1 TO P
+            IF CARRIER_BASE_DATA(X,L1)<>0
+                FOR L2=1 TO CARRIER_BASE_DATA(X,L1)
+                    IF RND(0)*100<D7 THEN CARRIER_BASE_DATA(X,L1)=CARRIER_BASE_DATA(X,L1)-1
+                NEXT
+            ENDIF
+        NEXT
+    ENDIF
+    CARRIER_BASE_DATA(X,8)=CARRIER_BASE_DATA(X,8)+D7
+    IF CARRIER_BASE_DATA(X,8)>=60
+        L1=I:I=X:CALL clear_flight_deck():I=L1
+        IF CARRIER_BASE_DATA(X,8)>=100
+            F9=1:CARRIER_BASE_DATA(X,8)=100:H=0:N=0:Y=100:WAIT 200:CALL clear_msg_area():CALL shipname()
+            IF X=7 THEN PRINT " AIRBASE DESTROYED!"
+            IF X<>7 THEN PRINT " BLOWS UP AND SINKS!"
+            FOR L1=1 TO 7
+                CARRIER_BASE_DATA(X,L1)=0
+            NEXT
+        ENDIF
+    ENDIF
+endproc
+
+proc apply_group_damage()
+    CALL print_groupname():PRINT "!":PRINT SPC(LPAD);:CALL print_groupname():CALL print_hit_report()
+    V=INT(D8*(H+N/3))
+    PRINT SPC(LPAD);:PRINT V;" VICTORY POINTS AWARDED.";:V1=V1+V:IF J=1 THEN V0=V0+V:V1=V1-V
+    IF X=2
+        C7=C7+V
+        IF C7>=255
+            IF C7-V<255 THEN X=100:WAIT X:CALL clear_msg_area():PRINT "CRUISERS SEVERELY CRIPPLED.":GROUP_DATA(2,6)=GROUP_DATA(2,6)*3
+            GROUP_DATA(2,5)=10:C5=10
+            IF C7>=512
+                X=100:WAIT X:CALL clear_msg_area():PRINT "ALL CRUISERS ARE SUNK!":V0=V0-C7+512:C7=512
+                GROUP_DATA(2,2)=0:GROUP_DATA(2,5)=0:GROUP_DATA(2,0)=-1000
+            ENDIF
+        ENDIF
+    ENDIF
+    X=500:WAIT X:CALL clear_msg_area()
+endproc
+
+proc print_hit_report()
+    PRINT " TAKES ";H;" HITS";:IF N>0 THEN PRINT :PRINT SPC(LPAD);"AND ";N;" NEAR MISSES";
+    PRINT "."
+endproc
+'=============================================================================
+' Calculate the bearing from group X to group Y
+'=============================================================================
+proc calculate_bearing()
+    A=GROUP_DATA(Y,0)-GROUP_DATA(X,0)
+    Y=GROUP_DATA(Y,1)-GROUP_DATA(X,1)
+    X=A
+    IF Y=0
+        A=90
+        IF X<0 THEN A=270
+    ELSE
+        IF ABS(X)>ABS(Y)
+            A=90
+            IF X<0 THEN A=270
+            IF ((X>0) & (Y>0)) | ((X<0) & (Y<0))
+                A=A-ATAN(ABS(Y)/ABS(X))
+            ELSE
+                A=A+ATAN(ABS(Y)/ABS(X))
+            ENDIF
+        ELSE
+            A=ATAN(ABS(X)/ABS(Y))
+            IF (X<0) & (Y>0) THEN A=-A
+            IF (X>0) & (Y<0) THEN A=-A
+            IF Y>0
+                IF A<0 THEN A=A+360
+            ELSE
+                A=A+180
+            ENDIF
+        ENDIF
+    ENDIF
+endproc
+'=============================================================================
+' Calculate the distance between two groups
+'=============================================================================
+proc calculate_distance()
+    R=GROUP_DATA(X,0)-GROUP_DATA(Y,0)
+    Y=GROUP_DATA(X,1)-GROUP_DATA(Y,1)
+    R=SQR(R*R+Y*Y)
+endproc
+'=============================================================================
+' Check whether a strike can reach a detected group in daylight
+'=============================================================================
+proc check_strike_eligibility()
+    E=0
+    CALL calculate_distance()
+    IF (GROUP_DATA(X,2)<>0) & (R<=235)
+        L=R*60/235
+        IF (T+L>=240) & (T+L+L<=1140) THEN E=1
+    ENDIF
+endproc
+'=============================================================================
+' Update the map and game clock
+'=============================================================================
+proc update_map()
+    L=0
+    FOR I=0 TO 5
+        IF (GROUP_MARKER_ACTIVE(I)<>0) | (I>=3)
+            J=GROUP_MAP_X(I):K=GROUP_MAP_Y(I):A$=" "
+            IF INT(J*0.5)*2=J THEN A$="."
+            CALL draw_map_marker()
+        ENDIF
+        GROUP_MARKER_ACTIVE(I)=0
+        GROUP_MAP_X(I)=INT(GROUP_DATA(I,0)*0.02+0.5):GROUP_MAP_Y(I)=INT(GROUP_DATA(I,1)*0.01+0.5)
+    NEXT
+    FOR I=0 TO 5
+        IF (I>2) | (GROUP_DATA(I,2)<>0)
+            IF I>2
+                A$=STR$(I+3)
+                IF I=5 THEN A$="M"
+            ELSE
+                L=L+1:A$=STR$(L)
+            ENDIF
+            J=GROUP_MAP_X(I):K=GROUP_MAP_Y(I):GROUP_MARKER_ACTIVE(I)=1
+            CALL draw_map_marker()
+        ENDIF
+    NEXT
+    K=INT(T/60):A$=STR$(1000*(100+K)+100+T-60*K)
+    A$=" "+MID$(A$,2,2)+":"+MID$(A$,5,2)
+    CURSOR 9,3:PRINT D;" JUNE 1941";:CURSOR 26,3:PRINT A$;
+endproc
+
+proc draw_map_marker()
+    IF (J>=0) & (J<=22) & (K>=0) & (K<=11)
+        CURSOR 9+J,15-K:PRINT A$;:CURSOR 9,22
+    ENDIF
+endproc
+'=============================================================================
+' Update task force status
+'=============================================================================
+proc update_task_force_status()
+    FOR X=3 TO 4
+        CURSOR 39,2*X-2:PRINT "       ";
+        IF GROUP_DATA(X,2)=2 THEN CURSOR 39,2*X-2:PRINT "SPOTTED";
+        CURSOR 32,2*X-1:CALL print_group_position()
+    NEXT
+    CALL clear_msg_area()
+endproc
+'=============================================================================
+' Update the enemy contact display
+'=============================================================================
+proc update_contacts()
+    Y=0
+    FOR X=0 TO 2
+        IF GROUP_DATA(X,2)<>0
+            Y=Y+1:CURSOR 33,2*Y+7:PRINT "CONTACT ";Y;" ";
+            IF GROUP_DATA(X,2)<2 THEN PRINT "??";
+            IF GROUP_DATA(X,2)>=2 & X=0 THEN PRINT "CV";
+            IF GROUP_DATA(X,2)>=2 & X=1 THEN PRINT "TT";
+            IF GROUP_DATA(X,2)>=2 & X=2 THEN PRINT "CA";
+            CURSOR 32,2*Y+8:CALL print_group_position()
+        ENDIF
+    NEXT
+    FOR X=2*Y+1 TO 6
+        CURSOR 33,X+8:PRINT "             ";
+    NEXT
+    CALL clear_msg_area()
+endproc
+
+proc print_group_position()
+    A$=STR$(1000+INT(GROUP_DATA(X,4)+0.5)):A$=" "+MID$(A$,2,LEN(A$)-1):PRINT A$;
+    J=0:CALL print_group_coordinate()
+    J=1:CALL print_group_coordinate()
+endproc
+
+proc print_group_coordinate()
+    K=INT(GROUP_DATA(X,J)+0.5):IF K<0 THEN K=0
+    A$=STR$(10000+K):A$=" "+MID$(A$,2,LEN(A$)-1):PRINT A$;
+endproc
+'=============================================================================
+' Update aircraft status for the carriers and Midway
+'=============================================================================
+proc update_aircraft_status()
+    FOR X=4 TO 7
+        CURSOR 19,14+X
+        IF CARRIER_BASE_DATA(X,8)<100
+            IF CARRIER_BASE_DATA(X,8)<60
+                A$=STR$(CARRIER_BASE_DATA(X,7)+100):A$=" "+MID$(A$,2,LEN(A$)-1):PRINT A$;
+                FOR Y1=4 TO 6
+                    Y=Y1
+                    CALL print_aircraft_count()
+                NEXT
+            ELSE
+                PRINT " HEAVY DAMAGE  ";
+            ENDIF
+            FOR Y2=1 TO 3
+                Y=Y2
+                CALL print_aircraft_count()
+            NEXT
+        ELSE
+            IF X=7
+                PRINT " ** AIRBASE DESTROYED **   ";
+            ELSE
+                PRINT " ** SUNK **                ";
+            ENDIF
+        ENDIF
+    NEXT
+    WAIT 200
+    CALL clear_msg_area()
+endproc
+
+proc print_aircraft_count()
+    A$=STR$(CARRIER_BASE_DATA(X,Y)+1000):A$="  "+MID$(A$,3,LEN(A$)-2):PRINT A$;
+endproc
+'=============================================================================
+' PRINT ROUTINES FOR GROUP NAMES, AIRCRAFT TYPES, AND SHIP NAMES
+'============================================================================='
+proc print_groupname()
+    IF (X>=0) & (X<=5) & (X=INT(X)) THEN PRINT GROUP_NAMES$(X);
+endproc
+
+proc aircraft_type()
+    IF (X+Y>=1) & (X+Y<=6) & (X+Y=INT(X+Y)) THEN PRINT AIRCRAFT_TYPES$(X+Y-1);
+endproc
+
+proc shipname()
+    IF (X>=0) & (X<=8) & (X=INT(X)) THEN PRINT SHIP_NAMES$(X);
+endproc
